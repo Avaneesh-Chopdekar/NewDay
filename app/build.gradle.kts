@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "in.avaneeshc.newday"
+        applicationId = "in.avaneesh.newday"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
