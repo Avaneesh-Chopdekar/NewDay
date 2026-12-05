@@ -18,7 +18,9 @@ data class DocumentEntity(
     val lastOpenedTimestamp: Long,
     val creationTimestamp: Long,
     @ColumnInfo(defaultValue = "''")
-    val contentHash: String = ""
+    val contentHash: String = "",
+    @ColumnInfo(defaultValue = "0")
+    val textToSpeechEnabled: Boolean = false
 )
 
 fun DocumentEntity.toDomainModel(): Document {
@@ -35,7 +37,8 @@ fun DocumentEntity.toDomainModel(): Document {
         },
         lastOpenedTimestamp = lastOpenedTimestamp,
         creationTimestamp = creationTimestamp,
-        contentHash = contentHash
+        contentHash = contentHash,
+        textToSpeechEnabled = textToSpeechEnabled
     )
 }
 
@@ -49,6 +52,7 @@ fun Document.toEntity(): DocumentEntity {
         readingMode = readingMode.name,
         lastOpenedTimestamp = lastOpenedTimestamp,
         creationTimestamp = creationTimestamp,
-        contentHash = contentHash
+        contentHash = contentHash,
+        textToSpeechEnabled = textToSpeechEnabled
     )
 }

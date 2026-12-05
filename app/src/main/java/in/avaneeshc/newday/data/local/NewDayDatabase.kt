@@ -19,7 +19,7 @@ import `in`.avaneeshc.newday.data.local.entity.ReadingProgressEntity
         DocumentNoteEntity::class,
         PageAnnotationEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class NewDayDatabase : RoomDatabase() {
@@ -37,7 +37,7 @@ abstract class NewDayDatabase : RoomDatabase() {
                     NewDayDatabase::class.java,
                     "newday_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance
@@ -79,6 +79,14 @@ abstract class NewDayDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "ALTER TABLE documents ADD COLUMN contentHash TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE documents ADD COLUMN textToSpeechEnabled INTEGER NOT NULL DEFAULT 0"
                 )
             }
         }

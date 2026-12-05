@@ -98,8 +98,14 @@ fun HomeScreen(
         EditDocumentDialog(
             document = document,
             onDismiss = { editingDocument = null },
-            onSave = { title, description, readingMode ->
-                viewModel.updateDocument(document, title, description, readingMode)
+            onSave = { title, description, readingMode, textToSpeechEnabled ->
+                viewModel.updateDocument(
+                    document,
+                    title,
+                    description,
+                    readingMode,
+                    textToSpeechEnabled
+                )
                 editingDocument = null
             }
         )
@@ -430,12 +436,15 @@ private fun DocumentCard(
 private fun EditDocumentDialog(
     document: Document,
     onDismiss: () -> Unit,
-    onSave: (String, String, ReadingMode) -> Unit
+    onSave: (String, String, ReadingMode, Boolean) -> Unit
 ) {
     var title by remember(document.id) { mutableStateOf(document.name) }
     var description by remember(document.id) { mutableStateOf(document.description) }
     var dailyProgression by remember(document.id) {
         mutableStateOf(document.readingMode == ReadingMode.DAILY_PROGRESSION)
+    }
+    var textToSpeechEnabled by remember(document.id) {
+        mutableStateOf(document.textToSpeechEnabled)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -475,6 +484,27 @@ private fun EditDocumentDialog(
                         onCheckedChange = { dailyProgression = it }
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Read this PDF aloud",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Show playback controls for each page in the reader.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = textToSpeechEnabled,
+                        onCheckedChange = { textToSpeechEnabled = it }
+                    )
+                }
             }
         },
         confirmButton = {
@@ -487,7 +517,8 @@ private fun EditDocumentDialog(
                             ReadingMode.DAILY_PROGRESSION
                         } else {
                             ReadingMode.CONTINUE_READING
-                        }
+                        },
+                        textToSpeechEnabled
                     )
                 },
                 enabled = title.isNotBlank()

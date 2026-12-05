@@ -1,0 +1,45 @@
+package `in`.avaneeshc.newday.ui.screens
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PageSpeechControllerTest {
+
+    @Test
+    fun splitsLongTextIntoSeekableChunksWithoutDroppingWords() {
+        val text = "one two three four five six"
+
+        val chunks = splitSpeechText(text, maxChunkLength = 9)
+
+        assertEquals(listOf("one two", "three", "four five", "six"), chunks)
+        assertEquals(text, chunks.joinToString(" "))
+    }
+
+    @Test
+    fun emptyTextProducesNoChunks() {
+        assertTrue(splitSpeechText("  \n ").isEmpty())
+    }
+
+    @Test
+    fun longSingleWordRemainsSpeakable() {
+        val word = "a".repeat(300)
+
+        assertEquals(listOf(word), splitSpeechText(word, maxChunkLength = 20))
+    }
+
+    @Test
+    fun normalizesPdfLineBreaksIntoNaturalSpacing() {
+        val text = "A sentence ends here.\nThe next line follows smoothly.\n\nNew paragraph."
+
+        assertEquals(
+            "A sentence ends here. The next line follows smoothly. New paragraph.",
+            normalizeSpeechText(text)
+        )
+    }
+
+    @Test
+    fun joinsWordsHyphenatedAtPdfLineBreaks() {
+        assertEquals("This is a hyphenated word.", normalizeSpeechText("This is a hyphen-\nated word."))
+    }
+}

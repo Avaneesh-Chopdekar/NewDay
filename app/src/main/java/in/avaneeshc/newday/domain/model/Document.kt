@@ -9,5 +9,6 @@ data class Document(
     val readingMode: ReadingMode = ReadingMode.CONTINUE_READING,
     val lastOpenedTimestamp: Long = 0L,
     val creationTimestamp: Long = System.currentTimeMillis(),
-    val contentHash: String = ""
+    val contentHash: String = "",
+    val textToSpeechEnabled: Boolean = false
 )

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
@@ -42,21 +43,27 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,10 +84,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.saveable.rememberSaveable
 import `in`.avaneeshc.newday.domain.model.PageAnnotation
 import `in`.avaneeshc.newday.pdf.PdfLink
 import android.content.res.Configuration
@@ -103,6 +118,7 @@ fun PdfReaderScreen(
     )
 ) {
     val state by viewModel.uiState.collectAsState()
+    val speechPlayback by viewModel.speechPlaybackState.collectAsState()
     val readerError = state.error
     val pageBitmap = state.bitmap
     val context = LocalContext.current
@@ -111,6 +127,7 @@ fun PdfReaderScreen(
     var zoom by remember(state.currentPage) { mutableFloatStateOf(1f) }
     var pan by remember(state.currentPage) { mutableStateOf(Offset.Zero) }
     var pendingTextPlacement by remember { mutableStateOf<TextPlacement?>(null) }
+    var showLyricsSheet by rememberSaveable(documentId) { mutableStateOf(false) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Scaffold(
@@ -128,6 +145,17 @@ fun PdfReaderScreen(
                         .imePadding()
                 ) {
                     AnnotationToolbar(selectedTool = selectedTool, onSelectTool = { selectedTool = it })
+                    if (state.document?.textToSpeechEnabled == true) {
+                        PageSpeechControls(
+                            viewModel = viewModel,
+                            playback = speechPlayback,
+                            pageNumber = state.currentPage,
+                            text = state.speechText,
+                            isLoading = state.isSpeechTextLoading,
+                            textError = state.speechTextError,
+                            onShowTranscript = { showLyricsSheet = true }
+                        )
+                    }
                     ReaderPageControls(
                         pageInput = pageInput,
                         totalPages = state.totalPages,
@@ -144,6 +172,11 @@ fun PdfReaderScreen(
             }
         }
     ) { padding ->
+        LaunchedEffect(state.document?.id, state.currentPage, state.document?.textToSpeechEnabled) {
+            if (state.document?.textToSpeechEnabled == true) {
+                viewModel.loadSpeechText()
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -238,7 +271,14 @@ fun PdfReaderScreen(
                                 pageInput = state.currentPage.toString()
                             },
                             onPrevious = viewModel::previousPage,
-                            onNext = viewModel::nextPage
+                            onNext = viewModel::nextPage,
+                            speechPlayback = speechPlayback,
+                            showSpeechControls = state.document?.textToSpeechEnabled == true,
+                            viewModel = viewModel,
+                            speechText = state.speechText,
+                            speechTextLoading = state.isSpeechTextLoading,
+                            speechTextError = state.speechTextError,
+                            onShowTranscript = { showLyricsSheet = true }
                         )
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -266,6 +306,24 @@ fun PdfReaderScreen(
                         pendingTextPlacement = null
                     }
                 )
+            }
+            val speechDocument = state.document
+            if (showLyricsSheet && speechDocument?.textToSpeechEnabled == true) {
+                ModalBottomSheet(
+                    onDismissRequest = { showLyricsSheet = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                ) {
+                    SpeechLyricsSheet(
+                        documentTitle = speechDocument.name,
+                        pageNumber = state.currentPage,
+                        totalPages = state.totalPages,
+                        text = state.speechText,
+                        isLoading = state.isSpeechTextLoading,
+                        textError = state.speechTextError,
+                        playback = speechPlayback,
+                        viewModel = viewModel
+                    )
+                }
             }
         }
     }
@@ -299,7 +357,14 @@ private fun LandscapeReaderControls(
     onPageInputChange: (String) -> Unit,
     onGoToPage: () -> Unit,
     onPrevious: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    speechPlayback: SpeechPlaybackState,
+    showSpeechControls: Boolean,
+    viewModel: PdfReaderViewModel,
+    speechText: String,
+    speechTextLoading: Boolean,
+    speechTextError: String?,
+    onShowTranscript: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -313,6 +378,18 @@ private fun LandscapeReaderControls(
             modifier = Modifier.size(48.dp)
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to library")
+        }
+        if (showSpeechControls) {
+            PageSpeechControls(
+                viewModel = viewModel,
+                playback = speechPlayback,
+                pageNumber = currentPage,
+                text = speechText,
+                isLoading = speechTextLoading,
+                textError = speechTextError,
+                compact = true,
+                onShowTranscript = onShowTranscript
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         TextButton(onClick = { onSelectTool(null) }) {
@@ -348,6 +425,239 @@ private fun LandscapeReaderControls(
         TextButton(onClick = onGoToPage) { Text("Go") }
         IconButton(onClick = onNext) {
             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Next page")
+        }
+    }
+}
+
+@Composable
+private fun PageSpeechControls(
+    viewModel: PdfReaderViewModel,
+    playback: SpeechPlaybackState,
+    pageNumber: Int,
+    text: String,
+    isLoading: Boolean,
+    textError: String?,
+    compact: Boolean = false,
+    onShowTranscript: () -> Unit
+) {
+    var sliderValue by remember(pageNumber) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(playback.wordIndex, pageNumber) {
+        sliderValue = playback.wordIndex.toFloat()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 2.dp else 12.dp, vertical = 4.dp),
+        horizontalAlignment = if (compact) Alignment.CenterHorizontally else Alignment.Start
+    ) {
+        if (compact) {
+            Text(
+                text = "Listen · page $pageNumber",
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2
+            )
+            IconButton(
+                onClick = viewModel::toggleSpeechPlayback,
+                enabled = playback.isReady && playback.chunkCount > 0
+            ) {
+                Icon(
+                    imageVector = if (playback.isPlaying) {
+                        Icons.Default.Pause
+                    } else {
+                        Icons.Default.PlayArrow
+                    },
+                    contentDescription = if (playback.isPlaying) "Pause reading" else "Read page aloud"
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = viewModel::toggleSpeechPlayback,
+                    enabled = playback.isReady && playback.chunkCount > 0
+                ) {
+                    Icon(
+                        imageVector = if (playback.isPlaying) {
+                            Icons.Default.Pause
+                        } else {
+                            Icons.Default.PlayArrow
+                        },
+                        contentDescription = if (playback.isPlaying) "Pause reading" else "Read page aloud"
+                    )
+                }
+                Text(
+                    text = "Listen to page $pageNumber",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else if (playback.chunkCount > 0) {
+                    Text(
+                        text = "${playback.chunkIndex + 1}/${playback.chunkCount}",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+
+        if (compact && (isLoading || playback.chunkCount > 0)) {
+            Text(
+                text = if (isLoading) "Loading text" else "${playback.chunkIndex + 1}/${playback.chunkCount}",
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        if (!isLoading && playback.wordCount > 0) {
+            Slider(
+                value = sliderValue,
+                onValueChange = { sliderValue = it },
+                onValueChangeFinished = { viewModel.seekSpeechToWord(sliderValue.toInt()) },
+                valueRange = 0f..(playback.wordCount - 1).coerceAtLeast(1).toFloat(),
+                enabled = playback.wordCount > 1
+            )
+        }
+        if (!isLoading && text.isNotBlank()) {
+            TextButton(
+                onClick = onShowTranscript,
+                modifier = if (compact) Modifier else Modifier.align(Alignment.End)
+            ) {
+                Text(if (compact) "Text" else "Show transcript")
+            }
+        }
+        val error = textError ?: playback.error
+        if (!isLoading && error != null) {
+            Text(
+                text = error,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeechLyricsSheet(
+    documentTitle: String,
+    pageNumber: Int,
+    totalPages: Int,
+    text: String,
+    isLoading: Boolean,
+    textError: String?,
+    playback: SpeechPlaybackState,
+    viewModel: PdfReaderViewModel
+) {
+    val scrollState = rememberScrollState()
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var sliderValue by remember(pageNumber) { mutableFloatStateOf(playback.wordIndex.toFloat()) }
+    val colors = MaterialTheme.colorScheme
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val annotatedText = remember(text, playback.wordStart, playback.wordEnd) {
+        buildAnnotatedString {
+            append(text)
+            if (playback.wordStart >= 0 && playback.wordEnd <= text.length) {
+                addStyle(
+                    SpanStyle(
+                        color = colors.onPrimaryContainer,
+                        background = colors.primaryContainer,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    playback.wordStart,
+                    playback.wordEnd
+                )
+            }
+        }
+    }
+    LaunchedEffect(playback.wordStart, textLayout) {
+        val layout = textLayout ?: return@LaunchedEffect
+        if (playback.wordStart in 0 until text.length) {
+            val line = layout.getLineForOffset(playback.wordStart)
+            scrollState.animateScrollTo(layout.getLineTop(line).toInt().coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(playback.wordIndex, pageNumber) {
+        sliderValue = playback.wordIndex.toFloat()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = screenHeight * 0.45f, max = screenHeight * 0.88f)
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = documentTitle,
+            style = MaterialTheme.typography.titleLarge,
+            maxLines = 1
+        )
+        Text(
+            text = "Page $pageNumber of $totalPages",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(18.dp))
+        when {
+            isLoading -> CircularProgressIndicator()
+            textError != null -> Text(
+                text = textError,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            text.isBlank() -> Text(
+                text = "No transcript available for this page.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            else -> Text(
+                text = annotatedText,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(scrollState),
+                onTextLayout = { textLayout = it },
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Start
+            )
+        }
+        if (playback.wordCount > 0) {
+            Spacer(Modifier.height(12.dp))
+            Slider(
+                value = sliderValue,
+                onValueChange = { sliderValue = it },
+                onValueChangeFinished = {
+                    viewModel.seekSpeechToWord(sliderValue.toInt())
+                },
+                valueRange = 0f..(playback.wordCount - 1).coerceAtLeast(1).toFloat(),
+                enabled = playback.wordCount > 1
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Word ${playback.wordIndex + 1} of ${playback.wordCount}",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                IconButton(
+                    onClick = viewModel::toggleSpeechPlayback,
+                    enabled = playback.isReady && playback.wordCount > 0
+                ) {
+                    Icon(
+                        imageVector = if (playback.isPlaying) {
+                            Icons.Default.Pause
+                        } else {
+                            Icons.Default.PlayArrow
+                        },
+                        contentDescription = if (playback.isPlaying) "Pause reading" else "Read page aloud"
+                    )
+                }
+            }
         }
     }
 }

@@ -33,6 +33,10 @@ data class PdfReaderUiState(
     val bitmap: Bitmap? = null,
     val annotations: List<PageAnnotation> = emptyList(),
     val links: List<PdfLink> = emptyList(),
+    val speechText: String = "",
+    val isSpeechTextLoading: Boolean = false,
+    val speechTextError: String? = null,
+    val speechTextPage: Int? = null,
     val isLoading: Boolean = true,
     val error: String? = null
 )
@@ -46,16 +50,37 @@ class PdfReaderViewModel(
 
     private val _uiState = MutableStateFlow(PdfReaderUiState())
     val uiState: StateFlow<PdfReaderUiState> = _uiState
+    private val _speechPlaybackState = MutableStateFlow(SpeechPlaybackState())
+    val speechPlaybackState: StateFlow<SpeechPlaybackState> = _speechPlaybackState
 
     private var renderJob: kotlinx.coroutines.Job? = null
     private var zoomRenderJob: kotlinx.coroutines.Job? = null
     private var annotationJob: kotlinx.coroutines.Job? = null
+    private var speechTextJob: kotlinx.coroutines.Job? = null
+    private var speechController: PageSpeechController? = null
+    private var speechStateJob: kotlinx.coroutines.Job? = null
+    private var autoPlayNextSpeechPage = false
+    private var handledSpeechCompletion = false
 
     init {
         viewModelScope.launch {
             try {
                 val document = repository.getDocumentById(documentId).first()
                     ?: throw IllegalStateException("This document is no longer in your library")
+                if (document.textToSpeechEnabled) {
+                    speechController = PageSpeechController(context.applicationContext)
+                    speechStateJob = viewModelScope.launch {
+                        speechController?.state?.collectLatest {
+                            _speechPlaybackState.value = it
+                            if (!it.completed) {
+                                handledSpeechCompletion = false
+                            } else if (!handledSpeechCompletion) {
+                                handledSpeechCompletion = true
+                                advanceAfterSpeech()
+                            }
+                        }
+                    }
+                }
                 val progress = repository.getReadingProgress(documentId).first()
                 val openedProgress = ReadingProgression.onDocumentOpened(
                     document = document,
@@ -92,7 +117,18 @@ class PdfReaderViewModel(
         val document = state.document ?: return
         if (page !in 1..state.totalPages || page == state.currentPage) return
 
-        _uiState.value = state.copy(currentPage = page, isLoading = true, error = null)
+        autoPlayNextSpeechPage = false
+        speechTextJob?.cancel()
+        speechController?.setText("")
+        _uiState.value = state.copy(
+            currentPage = page,
+            speechText = "",
+            isSpeechTextLoading = false,
+            speechTextError = null,
+            speechTextPage = null,
+            isLoading = true,
+            error = null
+        )
         loadPage(document, page, state.lastProgressionDate)
     }
 
@@ -100,18 +136,83 @@ class PdfReaderViewModel(
 
     fun previousPage() = moveToAdjacentPage(direction = -1)
 
-    private fun moveToAdjacentPage(direction: Int) {
+    fun loadSpeechText() {
+        val state = _uiState.value
+        val document = state.document ?: return
+        if (!document.textToSpeechEnabled) return
+        val page = state.currentPage
+        if (
+            state.speechTextPage == page &&
+            (state.isSpeechTextLoading || state.speechText.isNotBlank() || state.speechTextError != null)
+        ) return
+        speechTextJob?.cancel()
+        _uiState.value = state.copy(
+            speechText = "",
+            isSpeechTextLoading = true,
+            speechTextError = null,
+            speechTextPage = page
+        )
+        speechTextJob = viewModelScope.launch {
+            try {
+                val text = normalizeSpeechText(
+                    pdfEngine.extractPageText(context, document.localPdfPath, page)
+                )
+                if (_uiState.value.currentPage == page) {
+                    speechController?.setText(text)
+                    _uiState.value = _uiState.value.copy(
+                        speechText = text,
+                        isSpeechTextLoading = false,
+                        speechTextError = if (text.isBlank()) {
+                            "No selectable text on this page. Scanned pages need OCR."
+                        } else {
+                            null
+                        }
+                    )
+                    if (autoPlayNextSpeechPage) {
+                        autoPlayNextSpeechPage = false
+                        if (text.isNotBlank()) {
+                            speechController?.togglePlayback()
+                        }
+                    }
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                if (_uiState.value.currentPage == page) {
+                    speechController?.setText("")
+                    autoPlayNextSpeechPage = false
+                    _uiState.value = _uiState.value.copy(
+                        isSpeechTextLoading = false,
+                        speechTextError = exception.message ?: "Couldn't extract text from this page"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun moveToAdjacentPage(direction: Int, autoPlaySpeech: Boolean = false) {
         val state = _uiState.value
         val document = state.document ?: return
         if (state.totalPages <= 0) return
-        val page = ReadingProgression.adjacentPage(
+        val targetPage = ReadingProgression.adjacentPage(
             currentPage = state.currentPage,
             totalPages = state.totalPages,
             direction = direction
         )
-        if (page == state.currentPage) return
-        _uiState.value = state.copy(currentPage = page, isLoading = true, error = null)
-        loadPage(document, page, state.lastProgressionDate)
+        if (targetPage == state.currentPage) return
+        autoPlayNextSpeechPage = autoPlaySpeech
+        speechTextJob?.cancel()
+        speechController?.setText("")
+        _uiState.value = state.copy(
+            currentPage = targetPage,
+            speechText = "",
+            isSpeechTextLoading = false,
+            speechTextError = null,
+            speechTextPage = null,
+            isLoading = true,
+            error = null
+        )
+        loadPage(document, targetPage, state.lastProgressionDate)
     }
 
     fun addAnnotation(tool: String, points: String, annotationId: String? = null) {
@@ -233,6 +334,28 @@ class PdfReaderViewModel(
                 }
             }
         }
+    }
+
+    fun toggleSpeechPlayback() {
+        speechController?.togglePlayback()
+    }
+
+    fun seekSpeechToWord(wordIndex: Int) {
+        speechController?.seekToWord(wordIndex)
+    }
+
+    private fun advanceAfterSpeech() {
+        val state = _uiState.value
+        if (state.document?.textToSpeechEnabled != true || state.totalPages <= 1) return
+        moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
+    }
+
+    override fun onCleared() {
+        speechStateJob?.cancel()
+        speechTextJob?.cancel()
+        speechController?.shutdown()
+        speechController = null
+        super.onCleared()
     }
 
     companion object {

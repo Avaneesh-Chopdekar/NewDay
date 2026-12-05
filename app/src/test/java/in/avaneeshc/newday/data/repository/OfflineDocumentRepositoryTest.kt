@@ -20,7 +20,8 @@ class OfflineDocumentRepositoryTest {
             totalPages = 45,
             readingMode = "DAILY_PROGRESSION",
             lastOpenedTimestamp = 1000L,
-            creationTimestamp = 500L
+            creationTimestamp = 500L,
+            textToSpeechEnabled = true
         )
 
         val domainModel = entity.toDomainModel()
@@ -33,6 +34,7 @@ class OfflineDocumentRepositoryTest {
         assertEquals(ReadingMode.DAILY_PROGRESSION, domainModel.readingMode)
         assertEquals(1000L, domainModel.lastOpenedTimestamp)
         assertEquals(500L, domainModel.creationTimestamp)
+        assertEquals(true, domainModel.textToSpeechEnabled)
     }
 
     @Test
@@ -45,7 +47,8 @@ class OfflineDocumentRepositoryTest {
             totalPages = 350,
             readingMode = ReadingMode.CONTINUE_READING,
             lastOpenedTimestamp = 2000L,
-            creationTimestamp = 1500L
+            creationTimestamp = 1500L,
+            textToSpeechEnabled = true
         )
 
         val entity = document.toEntity()
@@ -58,5 +61,6 @@ class OfflineDocumentRepositoryTest {
         assertEquals("CONTINUE_READING", entity.readingMode)
         assertEquals(2000L, entity.lastOpenedTimestamp)
         assertEquals(1500L, entity.creationTimestamp)
+        assertEquals(true, entity.textToSpeechEnabled)
     }
 }

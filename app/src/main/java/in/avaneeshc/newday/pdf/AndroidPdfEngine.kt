@@ -11,11 +11,43 @@ import android.os.Build
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 
 class AndroidPdfEngine : PdfEngine {
+
+    override suspend fun extractPageText(
+        context: Context,
+        localPath: String,
+        pageNumber: Int
+    ): String = withContext(Dispatchers.IO) {
+        PDFBoxResourceLoader.init(context.applicationContext)
+        val document = if (localPath.startsWith("content://")) {
+            val input = context.contentResolver.openInputStream(Uri.parse(localPath))
+                ?: throw IOException("The PDF file is no longer available")
+            input.use { stream ->
+                PDDocument.load(stream, MemoryUsageSetting.setupMixed(8L * 1024 * 1024))
+            }
+        } else {
+            val file = File(localPath)
+            if (!file.isFile) throw IOException("The PDF file is missing")
+            PDDocument.load(file, MemoryUsageSetting.setupMixed(8L * 1024 * 1024))
+        }
+        document.use { pdf ->
+            if (pageNumber !in 1..pdf.numberOfPages) {
+                throw IOException("Page $pageNumber is outside this PDF")
+            }
+            PDFTextStripper().apply {
+                startPage = pageNumber
+                endPage = pageNumber
+            }.getText(pdf).trim()
+        }
+    }
 
     override suspend fun importPdfToPrivateStorage(
         context: Context,

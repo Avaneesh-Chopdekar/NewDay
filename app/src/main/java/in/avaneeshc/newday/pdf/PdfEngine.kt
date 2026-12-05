@@ -28,6 +28,12 @@ interface PdfEngine {
         pageNumber: Int
     ): List<PdfLink>
 
+    suspend fun extractPageText(
+        context: Context,
+        localPath: String,
+        pageNumber: Int
+    ): String
+
     fun isPdfSupported(): Boolean
 }
 

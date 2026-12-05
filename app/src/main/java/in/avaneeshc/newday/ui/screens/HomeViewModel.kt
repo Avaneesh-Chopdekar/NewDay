@@ -166,7 +166,8 @@ class HomeViewModel(
         document: Document,
         title: String,
         description: String,
-        readingMode: ReadingMode
+        readingMode: ReadingMode,
+        textToSpeechEnabled: Boolean
     ) {
         if (title.isBlank()) return
         viewModelScope.launch {
@@ -175,7 +176,8 @@ class HomeViewModel(
                     document.copy(
                         name = title.trim(),
                         description = description.trim(),
-                        readingMode = readingMode
+                        readingMode = readingMode,
+                        textToSpeechEnabled = textToSpeechEnabled
                     )
                 )
             } catch (exception: CancellationException) {
