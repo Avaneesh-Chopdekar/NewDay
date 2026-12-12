@@ -11,47 +11,50 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 private val LightColorScheme = lightColorScheme(
-    primary = PrimarySlate,
-    onPrimary = OnPrimarySlate,
-    primaryContainer = PrimaryContainerSlate,
-    onPrimaryContainer = OnPrimaryContainerSlate,
-    secondary = SecondaryMutedText,
-    background = WarmPaperBackground,
-    onBackground = DarkText,
-    surface = WarmPaperSurface,
-    onSurface = DarkText,
-    surfaceVariant = WarmPaperSurfaceVariant,
-    onSurfaceVariant = DarkText,
-    outline = OutlineWarm
+    primary = PrimaryDarkBlue,
+    onPrimary = OnPrimaryWhite,
+    primaryContainer = PrimaryContainerLight,
+    onPrimaryContainer = OnPrimaryContainerLight,
+    secondary = SecondarySlateLight,
+    tertiary = AmberAccentLight,
+    background = BackgroundLight,
+    onBackground = OnBackgroundLight,
+    surface = SurfaceLight,
+    onSurface = OnSurfaceLight,
+    surfaceVariant = SurfaceVariantLight,
+    onSurfaceVariant = OnSurfaceVariantLight,
+    outline = OutlineLight
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkPrimary,
-    background = DarkBackground,
-    onBackground = LightTextDarkTheme,
-    surface = DarkSurface,
-    onSurface = LightTextDarkTheme,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = LightTextDarkTheme,
-    outline = DarkOutline
+    primary = AmberAccentDark,
+    onPrimary = OnPrimaryDark,
+    primaryContainer = PrimaryContainerDark,
+    onPrimaryContainer = OnPrimaryContainerDark,
+    secondary = SecondarySlateDark,
+    tertiary = AmberAccentDark,
+    background = BackgroundDark,
+    onBackground = OnBackgroundDark,
+    surface = SurfaceDark,
+    onSurface = OnSurfaceDark,
+    surfaceVariant = SurfaceVariantDark,
+    onSurfaceVariant = OnSurfaceVariantDark,
+    outline = OutlineDark
 )
 
 @Composable
 fun NewDayTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean? = null,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val useDarkTheme = darkTheme ?: isSystemInDarkTheme()
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (useDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> DarkColorScheme
+        useDarkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
 

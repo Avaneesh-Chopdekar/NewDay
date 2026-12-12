@@ -178,9 +178,15 @@ class PdfReaderViewModel(
                         }
                     )
                     if (autoPlayNextSpeechPage) {
-                        autoPlayNextSpeechPage = false
                         if (text.isNotBlank()) {
+                            autoPlayNextSpeechPage = false
                             speechController?.togglePlayback()
+                        } else {
+                            if (page < _uiState.value.totalPages) {
+                                moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
+                            } else {
+                                autoPlayNextSpeechPage = false
+                            }
                         }
                     }
                 }
@@ -189,11 +195,17 @@ class PdfReaderViewModel(
             } catch (exception: Exception) {
                 if (_uiState.value.currentPage == page) {
                     speechController?.setText("", page)
-                    autoPlayNextSpeechPage = false
                     _uiState.value = _uiState.value.copy(
                         isSpeechTextLoading = false,
                         speechTextError = exception.message ?: "Couldn't extract text from this page"
                     )
+                    if (autoPlayNextSpeechPage) {
+                        if (page < _uiState.value.totalPages) {
+                            moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
+                        } else {
+                            autoPlayNextSpeechPage = false
+                        }
+                    }
                 }
             }
         }

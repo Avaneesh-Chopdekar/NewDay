@@ -33,8 +33,16 @@ class PageSpeechControllerTest {
         val text = "A sentence ends here.\nThe next line follows smoothly.\n\nNew paragraph."
 
         assertEquals(
-            "A sentence ends here. The next line follows smoothly. New paragraph.",
+            "A sentence ends here.\nThe next line follows smoothly.\nNew paragraph.",
             normalizeSpeechText(text)
+        )
+    }
+
+    @Test
+    fun keepsFirstLineSeparateAsThePageHeading() {
+        assertEquals(
+            listOf("Chapter One", "The page content starts here."),
+            splitSpeechText("Chapter One\nThe page content starts here.")
         )
     }
 

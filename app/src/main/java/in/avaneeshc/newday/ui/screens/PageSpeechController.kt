@@ -40,6 +40,7 @@ private data class SpeechWord(val start: Int, val end: Int)
 private data class SpeechChunk(val text: String, val start: Int, val end: Int)
 
 private const val ESTIMATED_MILLIS_PER_WORD = 300L
+private const val TITLE_PAUSE_MILLIS = 400L
 
 internal fun speechPageDurationMs(wordCount: Int): Long =
     wordCount.coerceAtLeast(0) * ESTIMATED_MILLIS_PER_WORD
@@ -64,7 +65,9 @@ internal fun splitSpeechText(text: String, maxChunkLength: Int = 3500): List<Str
 
 internal fun normalizeSpeechText(text: String): String =
     text.replace(Regex("(?<=\\p{L})-\\s+(?=\\p{Ll})"), "")
-        .replace(Regex("\\s+"), " ")
+        .replace(Regex("\\r\\n?"), "\n")
+        .replace(Regex("[\\t\\x0B\\f ]+"), " ")
+        .replace(Regex(" *\\n+ *"), "\n")
         .trim()
 
 private fun buildSpeechChunks(text: String, maxChunkLength: Int): List<SpeechChunk> {
@@ -72,10 +75,21 @@ private fun buildSpeechChunks(text: String, maxChunkLength: Int): List<SpeechChu
     if (wordMatches.isEmpty()) return emptyList()
 
     val chunks = mutableListOf<SpeechChunk>()
+    val firstLineEnd = text.indexOf('\n')
+        .takeIf { it > wordMatches.first().range.first && wordMatches.any { word -> word.range.first > it } }
     var chunkStart = wordMatches.first().range.first
     var chunkEnd = chunkStart
     for (match in wordMatches) {
         val wordEnd = match.range.last + 1
+        if (
+            firstLineEnd != null &&
+            chunkEnd > chunkStart &&
+            chunkEnd <= firstLineEnd &&
+            match.range.first > firstLineEnd
+        ) {
+            chunks += SpeechChunk(text.substring(chunkStart, chunkEnd), chunkStart, chunkEnd)
+            chunkStart = match.range.first
+        }
         if (chunkEnd > chunkStart && wordEnd - chunkStart > maxChunkLength) {
             chunks += SpeechChunk(text.substring(chunkStart, chunkEnd), chunkStart, chunkEnd)
             chunkStart = match.range.first
@@ -95,6 +109,7 @@ class PageSpeechController(
     private val onNextPage: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
+    private val speechHandler = Handler(Looper.getMainLooper())
     private val mutableState = MutableStateFlow(SpeechPlaybackState())
     val state: StateFlow<SpeechPlaybackState> = mutableState
     private val chunks = mutableListOf<SpeechChunk>()
@@ -154,6 +169,7 @@ class PageSpeechController(
     private var mediaServiceStarted = false
     private var mediaServiceForeground = false
     private var currentPage = 0
+    private var pauseAfterTitle = false
     @Volatile
     private var generation = 0
 
@@ -232,13 +248,25 @@ class PageSpeechController(
                         val nextChunk = chunks[nextIndex]
                         val nextWordIndex = words.indexOfFirst { it.start >= nextChunk.start }
                             .coerceAtLeast(0)
+                        resumeOffset = words[nextWordIndex].start
                         updateState(mutableState.value.copy(
                             chunkIndex = nextIndex,
                             wordIndex = nextWordIndex,
                             wordStart = words[nextWordIndex].start,
                             wordEnd = words[nextWordIndex].end
                         ))
-                        speakChunk(nextIndex, utteranceGeneration)
+                        if (nextIndex == 1 && pauseAfterTitle) {
+                            speechHandler.postDelayed({
+                                if (
+                                    utteranceGeneration == generation &&
+                                    mutableState.value.isPlaying
+                                ) {
+                                    speakChunk(nextIndex, utteranceGeneration)
+                                }
+                            }, TITLE_PAUSE_MILLIS)
+                        } else {
+                            speakChunk(nextIndex, utteranceGeneration)
+                        }
                     } else {
                         updateState(mutableState.value.copy(
                             isPlaying = false,
@@ -290,6 +318,10 @@ class PageSpeechController(
         abandonAudioFocus()
         chunks.clear()
         chunks += buildSpeechChunks(text, maxChunkLength = 3500)
+        val firstLineEnd = text.indexOf('\n')
+        pauseAfterTitle = firstLineEnd > 0 &&
+            text.substring(0, firstLineEnd).isNotBlank() &&
+            text.substring(firstLineEnd + 1).isNotBlank()
         words.clear()
         words += Regex("\\S+").findAll(text).map { match ->
             SpeechWord(match.range.first, match.range.last + 1)
@@ -388,6 +420,7 @@ class PageSpeechController(
 
     fun shutdown() {
         generation += 1
+        speechHandler.removeCallbacksAndMessages(null)
         engine?.stop()
         abandonAudioFocus()
         engine?.shutdown()

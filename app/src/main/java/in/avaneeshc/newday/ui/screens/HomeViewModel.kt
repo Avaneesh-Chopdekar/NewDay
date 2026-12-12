@@ -12,6 +12,7 @@ import `in`.avaneeshc.newday.domain.model.Document
 import `in`.avaneeshc.newday.domain.model.ReadingMode
 import `in`.avaneeshc.newday.pdf.AndroidPdfEngine
 import `in`.avaneeshc.newday.pdf.PdfEngine
+import `in`.avaneeshc.newday.ui.theme.appPreferencesFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +68,7 @@ class HomeViewModel(
             _importError.value = null
             var importedPdf: File? = null
             try {
+                val defaults = context.applicationContext.appPreferencesFlow.first()
                 val documentId = UUID.randomUUID().toString()
                 val metadata = pdfEngine.importPdfToPrivateStorage(context, uri, documentId)
                 val importedFile = File(metadata.localPath)
@@ -107,10 +109,15 @@ class HomeViewModel(
                         description = "",
                         localPdfPath = metadata.localPath,
                         totalPages = metadata.pageCount,
-                        readingMode = ReadingMode.CONTINUE_READING,
+                        readingMode = if (defaults.dailyProgressionByDefault) {
+                            ReadingMode.DAILY_PROGRESSION
+                        } else {
+                            ReadingMode.CONTINUE_READING
+                        },
                         lastOpenedTimestamp = 0L,
                         creationTimestamp = now,
-                        contentHash = contentHash
+                        contentHash = contentHash,
+                        textToSpeechEnabled = defaults.readAloudByDefault
                     )
                 )
             } catch (exception: CancellationException) {
