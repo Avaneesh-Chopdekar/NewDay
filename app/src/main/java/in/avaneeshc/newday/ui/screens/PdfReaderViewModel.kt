@@ -68,7 +68,16 @@ class PdfReaderViewModel(
                 val document = repository.getDocumentById(documentId).first()
                     ?: throw IllegalStateException("This document is no longer in your library")
                 if (document.textToSpeechEnabled) {
-                    speechController = PageSpeechController(context.applicationContext)
+                    speechController = PageSpeechController(
+                        context.applicationContext,
+                        document.name,
+                        onPreviousPage = {
+                            moveToAdjacentPage(direction = -1, autoPlaySpeech = true)
+                        },
+                        onNextPage = {
+                            moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
+                        }
+                    )
                     speechStateJob = viewModelScope.launch {
                         speechController?.state?.collectLatest {
                             _speechPlaybackState.value = it
@@ -119,7 +128,7 @@ class PdfReaderViewModel(
 
         autoPlayNextSpeechPage = false
         speechTextJob?.cancel()
-        speechController?.setText("")
+        speechController?.setText("", page)
         _uiState.value = state.copy(
             currentPage = page,
             speechText = "",
@@ -158,7 +167,7 @@ class PdfReaderViewModel(
                     pdfEngine.extractPageText(context, document.localPdfPath, page)
                 )
                 if (_uiState.value.currentPage == page) {
-                    speechController?.setText(text)
+                    speechController?.setText(text, page)
                     _uiState.value = _uiState.value.copy(
                         speechText = text,
                         isSpeechTextLoading = false,
@@ -179,7 +188,7 @@ class PdfReaderViewModel(
                 throw exception
             } catch (exception: Exception) {
                 if (_uiState.value.currentPage == page) {
-                    speechController?.setText("")
+                    speechController?.setText("", page)
                     autoPlayNextSpeechPage = false
                     _uiState.value = _uiState.value.copy(
                         isSpeechTextLoading = false,
@@ -202,7 +211,7 @@ class PdfReaderViewModel(
         if (targetPage == state.currentPage) return
         autoPlayNextSpeechPage = autoPlaySpeech
         speechTextJob?.cancel()
-        speechController?.setText("")
+        speechController?.setText("", targetPage)
         _uiState.value = state.copy(
             currentPage = targetPage,
             speechText = "",

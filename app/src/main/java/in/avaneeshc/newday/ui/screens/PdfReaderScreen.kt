@@ -1,8 +1,11 @@
 package `in`.avaneeshc.newday.ui.screens
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Paint
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Base64
 import android.widget.Toast
 import androidx.compose.material3.AlertDialog
@@ -61,6 +64,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -122,6 +127,28 @@ fun PdfReaderScreen(
     val readerError = state.error
     val pageBitmap = state.bitmap
     val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(
+                context,
+                "Allow NewDay notifications to use lock-screen playback controls",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+    val toggleSpeechPlayback = {
+        if (
+            !speechPlayback.isPlaying &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        viewModel.toggleSpeechPlayback()
+    }
     var pageInput by remember(state.currentPage) { mutableStateOf(state.currentPage.toString()) }
     var selectedTool by remember { mutableStateOf<String?>(null) }
     var zoom by remember(state.currentPage) { mutableFloatStateOf(1f) }
@@ -147,12 +174,13 @@ fun PdfReaderScreen(
                     AnnotationToolbar(selectedTool = selectedTool, onSelectTool = { selectedTool = it })
                     if (state.document?.textToSpeechEnabled == true) {
                         PageSpeechControls(
-                            viewModel = viewModel,
+                            onToggleSpeechPlayback = toggleSpeechPlayback,
                             playback = speechPlayback,
                             pageNumber = state.currentPage,
                             text = state.speechText,
                             isLoading = state.isSpeechTextLoading,
                             textError = state.speechTextError,
+                            viewModel = viewModel,
                             onShowTranscript = { showLyricsSheet = true }
                         )
                     }
@@ -273,6 +301,7 @@ fun PdfReaderScreen(
                             onPrevious = viewModel::previousPage,
                             onNext = viewModel::nextPage,
                             speechPlayback = speechPlayback,
+                            onToggleSpeechPlayback = toggleSpeechPlayback,
                             showSpeechControls = state.document?.textToSpeechEnabled == true,
                             viewModel = viewModel,
                             speechText = state.speechText,
@@ -321,7 +350,8 @@ fun PdfReaderScreen(
                         isLoading = state.isSpeechTextLoading,
                         textError = state.speechTextError,
                         playback = speechPlayback,
-                        viewModel = viewModel
+                        viewModel = viewModel,
+                        onToggleSpeechPlayback = toggleSpeechPlayback
                     )
                 }
             }
@@ -359,6 +389,7 @@ private fun LandscapeReaderControls(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     speechPlayback: SpeechPlaybackState,
+    onToggleSpeechPlayback: () -> Unit,
     showSpeechControls: Boolean,
     viewModel: PdfReaderViewModel,
     speechText: String,
@@ -381,12 +412,13 @@ private fun LandscapeReaderControls(
         }
         if (showSpeechControls) {
             PageSpeechControls(
-                viewModel = viewModel,
+                onToggleSpeechPlayback = onToggleSpeechPlayback,
                 playback = speechPlayback,
                 pageNumber = currentPage,
                 text = speechText,
                 isLoading = speechTextLoading,
                 textError = speechTextError,
+                viewModel = viewModel,
                 compact = true,
                 onShowTranscript = onShowTranscript
             )
@@ -431,6 +463,7 @@ private fun LandscapeReaderControls(
 
 @Composable
 private fun PageSpeechControls(
+    onToggleSpeechPlayback: () -> Unit,
     viewModel: PdfReaderViewModel,
     playback: SpeechPlaybackState,
     pageNumber: Int,
@@ -459,7 +492,7 @@ private fun PageSpeechControls(
                 maxLines = 2
             )
             IconButton(
-                onClick = viewModel::toggleSpeechPlayback,
+                onClick = onToggleSpeechPlayback,
                 enabled = playback.isReady && playback.chunkCount > 0
             ) {
                 Icon(
@@ -477,7 +510,7 @@ private fun PageSpeechControls(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = viewModel::toggleSpeechPlayback,
+                    onClick = onToggleSpeechPlayback,
                     enabled = playback.isReady && playback.chunkCount > 0
                 ) {
                     Icon(
@@ -549,7 +582,8 @@ private fun SpeechLyricsSheet(
     isLoading: Boolean,
     textError: String?,
     playback: SpeechPlaybackState,
-    viewModel: PdfReaderViewModel
+    viewModel: PdfReaderViewModel,
+    onToggleSpeechPlayback: () -> Unit
 ) {
     val scrollState = rememberScrollState()
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -645,7 +679,7 @@ private fun SpeechLyricsSheet(
                     style = MaterialTheme.typography.labelMedium
                 )
                 IconButton(
-                    onClick = viewModel::toggleSpeechPlayback,
+                    onClick = onToggleSpeechPlayback,
                     enabled = playback.isReady && playback.wordCount > 0
                 ) {
                     Icon(

@@ -2,12 +2,25 @@ package `in`.avaneeshc.newday.ui.screens
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.app.PendingIntent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.roundToInt
 import java.util.Locale
 
 data class SpeechPlaybackState(
@@ -25,6 +38,26 @@ data class SpeechPlaybackState(
 
 private data class SpeechWord(val start: Int, val end: Int)
 private data class SpeechChunk(val text: String, val start: Int, val end: Int)
+
+private const val ESTIMATED_MILLIS_PER_WORD = 300L
+
+internal fun speechPageDurationMs(wordCount: Int): Long =
+    wordCount.coerceAtLeast(0) * ESTIMATED_MILLIS_PER_WORD
+
+internal fun speechPagePositionMs(wordIndex: Int, wordCount: Int): Long {
+    if (wordCount <= 1) return 0L
+    val lastWordIndex = wordCount - 1
+    return wordIndex.coerceIn(0, lastWordIndex) *
+        speechPageDurationMs(wordCount) / lastWordIndex
+}
+
+internal fun wordIndexForMediaPosition(positionMs: Long, wordCount: Int): Int {
+    if (wordCount <= 1) return 0
+    val pageDuration = speechPageDurationMs(wordCount)
+    val boundedPosition = positionMs.coerceIn(0L, pageDuration)
+    return (boundedPosition.toDouble() / pageDuration * (wordCount - 1))
+        .roundToInt()
+}
 
 internal fun splitSpeechText(text: String, maxChunkLength: Int = 3500): List<String> =
     buildSpeechChunks(text, maxChunkLength).map(SpeechChunk::text)
@@ -55,16 +88,72 @@ private fun buildSpeechChunks(text: String, maxChunkLength: Int): List<SpeechChu
     return chunks
 }
 
-class PageSpeechController(context: Context) {
+class PageSpeechController(
+    context: Context,
+    private val bookTitle: String,
+    private val onPreviousPage: () -> Unit = {},
+    private val onNextPage: () -> Unit = {}
+) {
+    private val appContext = context.applicationContext
     private val mutableState = MutableStateFlow(SpeechPlaybackState())
     val state: StateFlow<SpeechPlaybackState> = mutableState
     private val chunks = mutableListOf<SpeechChunk>()
     private val words = mutableListOf<SpeechWord>()
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val speechAudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val mediaArtwork by lazy { loadMediaArtwork(context) }
+    private val mediaSession = MediaSession(context, "NewDay speech").apply {
+        setFlags(
+            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+        )
+        setPlaybackToLocal(speechAudioAttributes)
+        setCallback(object : MediaSession.Callback() {
+            override fun onPlay() = startPlayback()
+
+            override fun onPause() = pausePlayback()
+
+            override fun onSeekTo(pos: Long) {
+                seekToWord(wordIndexForMediaPosition(pos, words.size))
+            }
+
+            override fun onSkipToPrevious() = onPreviousPage()
+
+            override fun onSkipToNext() = onNextPage()
+        }, Handler(Looper.getMainLooper()))
+        setMetadata(buildMediaMetadata(pageNumber = 0, wordCount = 0))
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { intent ->
+            setSessionActivity(
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+        }
+    }
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener(::onAudioFocusChange)
+    private val audioFocusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(speechAudioAttributes)
+            .setOnAudioFocusChangeListener(audioFocusListener, Handler(Looper.getMainLooper()))
+            .setAcceptsDelayedFocusGain(false)
+            .build()
+    }
     @Volatile
     private var activeUtteranceOffset = 0
     private var resumeOffset = 0
     private var engine: TextToSpeech? = null
     private var initialized = false
+    private var resumeAfterFocusGain = false
+    private var hasAudioFocus = false
+    private var mediaServiceStarted = false
+    private var mediaServiceForeground = false
+    private var currentPage = 0
     @Volatile
     private var generation = 0
 
@@ -78,6 +167,7 @@ class PageSpeechController(context: Context) {
             initialized = status == TextToSpeech.SUCCESS &&
                 languageStatus >= TextToSpeech.LANG_AVAILABLE
             if (initialized) {
+                engine?.setAudioAttributes(speechAudioAttributes)
                 val locale = Locale.getDefault()
                 engine?.voices
                     ?.asSequence()
@@ -94,14 +184,14 @@ class PageSpeechController(context: Context) {
                     ?.let { engine?.setVoice(it) }
                 engine?.setSpeechRate(0.96f)
             }
-            mutableState.value = mutableState.value.copy(
+            updateState(mutableState.value.copy(
                 isReady = initialized,
                 error = if (initialized) {
                     null
                 } else {
                     "Text-to-speech language data is unavailable on this device"
                 }
-            )
+            ))
         }.also { tts ->
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
@@ -124,11 +214,11 @@ class PageSpeechController(context: Context) {
                     }
                     if (wordIndex >= 0) {
                         resumeOffset = words[wordIndex].start
-                        mutableState.value = mutableState.value.copy(
+                        updateState(mutableState.value.copy(
                             wordIndex = wordIndex,
                             wordStart = words[wordIndex].start,
                             wordEnd = words[wordIndex].end
-                        )
+                        ))
                     }
                 }
 
@@ -142,18 +232,19 @@ class PageSpeechController(context: Context) {
                         val nextChunk = chunks[nextIndex]
                         val nextWordIndex = words.indexOfFirst { it.start >= nextChunk.start }
                             .coerceAtLeast(0)
-                        mutableState.value = mutableState.value.copy(
+                        updateState(mutableState.value.copy(
                             chunkIndex = nextIndex,
                             wordIndex = nextWordIndex,
                             wordStart = words[nextWordIndex].start,
                             wordEnd = words[nextWordIndex].end
-                        )
+                        ))
                         speakChunk(nextIndex, utteranceGeneration)
                     } else {
-                        mutableState.value = mutableState.value.copy(
+                        updateState(mutableState.value.copy(
                             isPlaying = false,
                             completed = true
-                        )
+                        ))
+                        abandonAudioFocus()
                     }
                 }
 
@@ -169,9 +260,34 @@ class PageSpeechController(context: Context) {
         }
     }
 
-    fun setText(text: String) {
+    private fun buildMediaMetadata(pageNumber: Int, wordCount: Int): MediaMetadata =
+        MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, bookTitle)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, bookTitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "NewDay")
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, "Page $pageNumber")
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, "Page $pageNumber")
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, speechPageDurationMs(wordCount))
+            .putBitmap(MediaMetadata.METADATA_KEY_ART, mediaArtwork)
+            .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, mediaArtwork)
+            .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, mediaArtwork)
+            .build()
+
+    private fun loadMediaArtwork(context: Context): Bitmap {
+        val drawable = context.packageManager.getApplicationIcon(context.packageName)
+        val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, canvas.width, canvas.height)
+        drawable.draw(canvas)
+        return bitmap
+    }
+
+    fun setText(text: String, pageNumber: Int? = null) {
+        if (pageNumber != null) currentPage = pageNumber
         generation += 1
         engine?.stop()
+        resumeAfterFocusGain = false
+        abandonAudioFocus()
         chunks.clear()
         chunks += buildSpeechChunks(text, maxChunkLength = 3500)
         words.clear()
@@ -179,7 +295,8 @@ class PageSpeechController(context: Context) {
             SpeechWord(match.range.first, match.range.last + 1)
         }
         resumeOffset = words.firstOrNull()?.start ?: 0
-        mutableState.value = mutableState.value.copy(
+        mediaSession.setMetadata(buildMediaMetadata(currentPage, words.size))
+        updateState(mutableState.value.copy(
             isPlaying = false,
             chunkIndex = 0,
             chunkCount = chunks.size,
@@ -189,33 +306,59 @@ class PageSpeechController(context: Context) {
             wordEnd = words.firstOrNull()?.end ?: -1,
             completed = false,
             error = null
-        )
+        ))
     }
 
     fun togglePlayback() {
+        if (mutableState.value.isPlaying) pausePlayback() else startPlayback()
+    }
+
+    private fun startPlayback(requestFocus: Boolean = true) {
         val current = mutableState.value
-        if (current.isPlaying) {
-            generation += 1
-            engine?.stop()
-            mutableState.value = current.copy(isPlaying = false)
-            return
-        }
+        if (current.isPlaying) return
         if (!initialized) {
-            mutableState.value = current.copy(error = "Text-to-speech is still initializing")
+            updateState(current.copy(error = "Text-to-speech is still initializing"))
             return
         }
         if (chunks.isEmpty()) return
+        if (requestFocus && !requestAudioFocus()) {
+            updateState(current.copy(
+                isPlaying = false,
+                error = "Couldn't get audio focus to start reading"
+            ))
+            return
+        }
 
         val index = if (current.completed) 0 else current.chunkIndex
         generation += 1
-        mutableState.value = current.copy(
+        resumeAfterFocusGain = false
+        mediaSession.isActive = true
+        updateState(current.copy(
             isPlaying = true,
             chunkIndex = index,
+            wordIndex = if (current.completed) 0 else current.wordIndex,
+            wordStart = if (current.completed) words.first().start else current.wordStart,
+            wordEnd = if (current.completed) words.first().end else current.wordEnd,
             completed = false,
             error = null
-        )
+        ))
         val offset = if (current.completed) chunks.first().start else resumeOffset
         speakChunk(index, generation, offset)
+    }
+
+    private fun pausePlayback() {
+        resumeAfterFocusGain = false
+        mutableState.value.wordIndex
+            .takeIf { it in words.indices }
+            ?.let { resumeOffset = words[it].start }
+        if (!mutableState.value.isPlaying) {
+            abandonAudioFocus()
+            return
+        }
+        generation += 1
+        engine?.stop()
+        updateState(mutableState.value.copy(isPlaying = false))
+        abandonAudioFocus()
     }
 
     fun seekToWord(index: Int) {
@@ -227,7 +370,7 @@ class PageSpeechController(context: Context) {
         val targetOffset = words[targetWord].start
         val targetChunk = chunks.indexOfFirst { targetOffset in it.start until it.end }
             .coerceAtLeast(0)
-        mutableState.value = mutableState.value.copy(
+        updateState(mutableState.value.copy(
             chunkIndex = targetChunk,
             wordIndex = targetWord,
             wordStart = words[targetWord].start,
@@ -235,10 +378,10 @@ class PageSpeechController(context: Context) {
             isPlaying = wasPlaying,
             completed = false,
             error = null
-        )
+        ))
         resumeOffset = targetOffset
         if (wasPlaying) {
-            mutableState.value = mutableState.value.copy(isPlaying = true)
+            updateState(mutableState.value.copy(isPlaying = true))
             speakChunk(targetChunk, generation, targetOffset)
         }
     }
@@ -246,8 +389,12 @@ class PageSpeechController(context: Context) {
     fun shutdown() {
         generation += 1
         engine?.stop()
+        abandonAudioFocus()
         engine?.shutdown()
         engine = null
+        mediaSession.isActive = false
+        stopMediaService()
+        mediaSession.release()
     }
 
     private fun speakChunk(index: Int, utteranceGeneration: Int, startOffset: Int? = null) {
@@ -261,10 +408,11 @@ class PageSpeechController(context: Context) {
             "$utteranceGeneration:$index"
         ) ?: TextToSpeech.ERROR
         if (result == TextToSpeech.ERROR) {
-            mutableState.value = mutableState.value.copy(
+            updateState(mutableState.value.copy(
                 isPlaying = false,
                 error = "Couldn't start text-to-speech"
-            )
+            ))
+            abandonAudioFocus()
         }
     }
 
@@ -273,9 +421,126 @@ class PageSpeechController(context: Context) {
             ?.substringBefore(':')
             ?.toIntOrNull() ?: return
         if (utteranceGeneration != generation) return
-        mutableState.value = mutableState.value.copy(
+        updateState(mutableState.value.copy(
             isPlaying = false,
             error = "Text-to-speech couldn't read this section"
+        ))
+        abandonAudioFocus()
+    }
+
+    private fun updateState(state: SpeechPlaybackState) {
+        mutableState.value = state
+        val position = speechPagePositionMs(state.wordIndex, state.wordCount)
+        val playbackStatus = when {
+            state.isPlaying -> PlaybackState.STATE_PLAYING
+            state.completed -> PlaybackState.STATE_STOPPED
+            else -> PlaybackState.STATE_PAUSED
+        }
+        mediaSession.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(
+                    PlaybackState.ACTION_PLAY or
+                        PlaybackState.ACTION_PAUSE or
+                        PlaybackState.ACTION_PLAY_PAUSE or
+                        PlaybackState.ACTION_SEEK_TO or
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackState.ACTION_SKIP_TO_NEXT
+                )
+                .setState(
+                    playbackStatus,
+                    position,
+                    if (state.isPlaying) 1f else 0f,
+                    SystemClock.elapsedRealtime()
+                )
+                .build()
         )
+        when {
+            state.isPlaying && !mediaServiceForeground -> {
+                mediaServiceStarted = true
+                mediaServiceForeground = true
+                SpeechMediaService.update(
+                    context = appContext,
+                    sessionToken = mediaSession.sessionToken,
+                    title = bookTitle,
+                    page = currentPage,
+                    isPlaying = true,
+                    isForeground = true
+                )
+            }
+            !state.isPlaying && mediaServiceStarted -> {
+                SpeechMediaService.update(
+                    context = appContext,
+                    sessionToken = mediaSession.sessionToken,
+                    title = bookTitle,
+                    page = currentPage,
+                    isPlaying = false,
+                    isForeground = mediaServiceForeground
+                )
+            }
+        }
+    }
+
+    private fun stopMediaService() {
+        if (!mediaServiceStarted) return
+        mediaServiceStarted = false
+        mediaServiceForeground = false
+        SpeechMediaService.stop(appContext)
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioManager.requestAudioFocus(audioFocusRequest)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                audioFocusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return hasAudioFocus
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioManager.abandonAudioFocusRequest(audioFocusRequest)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(audioFocusListener)
+        }
+        hasAudioFocus = false
+    }
+
+    private fun onAudioFocusChange(focusChange: Int) {
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (resumeAfterFocusGain) {
+                    resumeAfterFocusGain = false
+                    startPlayback(requestFocus = false)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                resumeAfterFocusGain = mutableState.value.isPlaying
+                pauseForAudioFocusLoss(abandonFocus = false)
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeAfterFocusGain = false
+                pauseForAudioFocusLoss(abandonFocus = true)
+            }
+        }
+    }
+
+    private fun pauseForAudioFocusLoss(abandonFocus: Boolean) {
+        if (!mutableState.value.isPlaying) return
+        mutableState.value.wordIndex
+            .takeIf { it in words.indices }
+            ?.let { resumeOffset = words[it].start }
+        generation += 1
+        engine?.stop()
+        updateState(mutableState.value.copy(isPlaying = false))
+        if (abandonFocus) abandonAudioFocus()
     }
 }

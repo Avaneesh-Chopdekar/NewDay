@@ -42,4 +42,16 @@ class PageSpeechControllerTest {
     fun joinsWordsHyphenatedAtPdfLineBreaks() {
         assertEquals("This is a hyphenated word.", normalizeSpeechText("This is a hyphen-\nated word."))
     }
+
+    @Test
+    fun mapsMediaSeekPositionsToSpeechWords() {
+        assertEquals(0, wordIndexForMediaPosition(0L, 5))
+        assertEquals(2, wordIndexForMediaPosition(600L, 5))
+        assertEquals(4, wordIndexForMediaPosition(speechPageDurationMs(5), 5))
+        assertEquals(4, wordIndexForMediaPosition(Long.MAX_VALUE, 5))
+        assertEquals(0, wordIndexForMediaPosition(600L, 0))
+        assertEquals(0L, speechPagePositionMs(0, 5))
+        assertEquals(speechPageDurationMs(5), speechPagePositionMs(4, 5))
+        assertEquals(0L, speechPagePositionMs(0, 0))
+    }
 }
