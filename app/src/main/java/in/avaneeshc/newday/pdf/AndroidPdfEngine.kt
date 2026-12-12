@@ -151,6 +151,33 @@ class AndroidPdfEngine : PdfEngine {
             }
         }
 
+    override suspend fun renderThumbnail(
+        context: Context,
+        localPath: String,
+        pageNumber: Int,
+        maxDimension: Int
+    ): Bitmap = withContext(Dispatchers.IO) {
+        require(maxDimension > 0) { "Thumbnail dimensions must be positive" }
+        openPdfDescriptor(context, localPath).use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                if (pageNumber !in 1..renderer.pageCount) {
+                    throw IOException("Page $pageNumber is outside this PDF")
+                }
+                renderer.openPage(pageNumber - 1).use { page ->
+                    val scale = maxDimension.toFloat() / maxOf(page.width, page.height)
+                    val bitmap = Bitmap.createBitmap(
+                        (page.width * scale).toInt().coerceAtLeast(1),
+                        (page.height * scale).toInt().coerceAtLeast(1),
+                        Bitmap.Config.ARGB_8888
+                    )
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
+                }
+            }
+        }
+    }
+
     override suspend fun getPageLinks(
         context: Context,
         localPath: String,

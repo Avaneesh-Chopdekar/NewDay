@@ -67,29 +67,7 @@ class PdfReaderViewModel(
             try {
                 val document = repository.getDocumentById(documentId).first()
                     ?: throw IllegalStateException("This document is no longer in your library")
-                if (document.textToSpeechEnabled) {
-                    speechController = PageSpeechController(
-                        context.applicationContext,
-                        document.name,
-                        onPreviousPage = {
-                            moveToAdjacentPage(direction = -1, autoPlaySpeech = true)
-                        },
-                        onNextPage = {
-                            moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
-                        }
-                    )
-                    speechStateJob = viewModelScope.launch {
-                        speechController?.state?.collectLatest {
-                            _speechPlaybackState.value = it
-                            if (!it.completed) {
-                                handledSpeechCompletion = false
-                            } else if (!handledSpeechCompletion) {
-                                handledSpeechCompletion = true
-                                advanceAfterSpeech()
-                            }
-                        }
-                    }
-                }
+                if (document.textToSpeechEnabled) initializeSpeechController(document)
                 val progress = repository.getReadingProgress(documentId).first()
                 val openedProgress = ReadingProgression.onDocumentOpened(
                     document = document,
@@ -357,7 +335,7 @@ class PdfReaderViewModel(
         }
     }
 
-    fun toggleSpeechPlayback() {
+    fun togglePageSpeechPlayback() {
         speechController?.togglePlayback()
     }
 
@@ -367,8 +345,36 @@ class PdfReaderViewModel(
 
     private fun advanceAfterSpeech() {
         val state = _uiState.value
-        if (state.document?.textToSpeechEnabled != true || state.totalPages <= 1) return
+        if (
+            state.document?.textToSpeechEnabled != true ||
+            state.totalPages <= 1
+        ) return
         moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
+    }
+
+    private fun initializeSpeechController(document: Document) {
+        if (speechController != null) return
+        speechController = PageSpeechController(
+            context.applicationContext,
+            document.name,
+            onPreviousPage = {
+                moveToAdjacentPage(direction = -1, autoPlaySpeech = true)
+            },
+            onNextPage = {
+                moveToAdjacentPage(direction = 1, autoPlaySpeech = true)
+            }
+        )
+        speechStateJob = viewModelScope.launch {
+            speechController?.state?.collectLatest {
+                _speechPlaybackState.value = it
+                if (!it.completed) {
+                    handledSpeechCompletion = false
+                } else if (!handledSpeechCompletion) {
+                    handledSpeechCompletion = true
+                    advanceAfterSpeech()
+                }
+            }
+        }
     }
 
     override fun onCleared() {

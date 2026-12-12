@@ -33,7 +33,7 @@ class PageSpeechControllerTest {
         val text = "A sentence ends here.\nThe next line follows smoothly.\n\nNew paragraph."
 
         assertEquals(
-            "A sentence ends here.\nThe next line follows smoothly.\nNew paragraph.",
+            "A sentence ends here. The next line follows smoothly. New paragraph.",
             normalizeSpeechText(text)
         )
     }
@@ -43,6 +43,14 @@ class PageSpeechControllerTest {
         assertEquals(
             listOf("Chapter One", "The page content starts here."),
             splitSpeechText("Chapter One\nThe page content starts here.")
+        )
+    }
+
+    @Test
+    fun keepsOnlyLikelyTitleBreakAndJoinsBodyLineWraps() {
+        assertEquals(
+            "Chapter One\nThis is the first line of content and it continues smoothly.",
+            normalizeSpeechText("Chapter One\nThis is the first line of content\nand it continues smoothly.")
         )
     }
 

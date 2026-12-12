@@ -147,7 +147,7 @@ fun PdfReaderScreen(
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        viewModel.toggleSpeechPlayback()
+        viewModel.togglePageSpeechPlayback()
     }
     var pageInput by remember(state.currentPage) { mutableStateOf(state.currentPage.toString()) }
     var selectedTool by remember { mutableStateOf<String?>(null) }
@@ -160,7 +160,10 @@ fun PdfReaderScreen(
     Scaffold(
         topBar = {
             if (!isLandscape) {
-                ReaderTopAppBar(title = state.document?.name ?: "PDF Reader", onBack = onBack)
+                ReaderTopAppBar(
+                    title = state.document?.name ?: "PDF Reader",
+                    onBack = onBack
+                )
             }
         },
         bottomBar = {
@@ -344,11 +347,11 @@ fun PdfReaderScreen(
                 ) {
                     SpeechLyricsSheet(
                         documentTitle = speechDocument.name,
-                        pageNumber = state.currentPage,
-                        totalPages = state.totalPages,
+                        contentLabel = "Page ${state.currentPage} of ${state.totalPages}",
                         text = state.speechText,
                         isLoading = state.isSpeechTextLoading,
                         textError = state.speechTextError,
+                        emptyMessage = "No transcript available for this page.",
                         playback = speechPlayback,
                         viewModel = viewModel,
                         onToggleSpeechPlayback = toggleSpeechPlayback
@@ -362,8 +365,7 @@ fun PdfReaderScreen(
 @Composable
 private fun ReaderTopAppBar(
     title: String,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    onBack: () -> Unit
 ) {
     TopAppBar(
         title = { Text(text = title, maxLines = 1) },
@@ -371,8 +373,7 @@ private fun ReaderTopAppBar(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to library")
             }
-        },
-        modifier = modifier
+        }
     )
 }
 
@@ -544,15 +545,6 @@ private fun PageSpeechControls(
                 style = MaterialTheme.typography.labelSmall
             )
         }
-        if (!isLoading && playback.wordCount > 0) {
-            Slider(
-                value = sliderValue,
-                onValueChange = { sliderValue = it },
-                onValueChangeFinished = { viewModel.seekSpeechToWord(sliderValue.toInt()) },
-                valueRange = 0f..(playback.wordCount - 1).coerceAtLeast(1).toFloat(),
-                enabled = playback.wordCount > 1
-            )
-        }
         if (!isLoading && text.isNotBlank()) {
             TextButton(
                 onClick = onShowTranscript,
@@ -576,18 +568,18 @@ private fun PageSpeechControls(
 @Composable
 private fun SpeechLyricsSheet(
     documentTitle: String,
-    pageNumber: Int,
-    totalPages: Int,
+    contentLabel: String,
     text: String,
     isLoading: Boolean,
     textError: String?,
+    emptyMessage: String,
     playback: SpeechPlaybackState,
     viewModel: PdfReaderViewModel,
     onToggleSpeechPlayback: () -> Unit
 ) {
     val scrollState = rememberScrollState()
     var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var sliderValue by remember(pageNumber) { mutableFloatStateOf(playback.wordIndex.toFloat()) }
+    var sliderValue by remember(contentLabel) { mutableFloatStateOf(playback.wordIndex.toFloat()) }
     val colors = MaterialTheme.colorScheme
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val annotatedText = remember(text, playback.wordStart, playback.wordEnd) {
@@ -613,7 +605,7 @@ private fun SpeechLyricsSheet(
             scrollState.animateScrollTo(layout.getLineTop(line).toInt().coerceAtLeast(0))
         }
     }
-    LaunchedEffect(playback.wordIndex, pageNumber) {
+    LaunchedEffect(playback.wordIndex, contentLabel) {
         sliderValue = playback.wordIndex.toFloat()
     }
 
@@ -631,7 +623,7 @@ private fun SpeechLyricsSheet(
             maxLines = 1
         )
         Text(
-            text = "Page $pageNumber of $totalPages",
+            text = contentLabel,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -644,7 +636,7 @@ private fun SpeechLyricsSheet(
                 style = MaterialTheme.typography.bodyMedium
             )
             text.isBlank() -> Text(
-                text = "No transcript available for this page.",
+                text = emptyMessage,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             else -> Text(
@@ -658,29 +650,35 @@ private fun SpeechLyricsSheet(
                 textAlign = TextAlign.Start
             )
         }
-        if (playback.wordCount > 0) {
+        if (playback.wordCount > 0 || text.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
-            Slider(
-                value = sliderValue,
-                onValueChange = { sliderValue = it },
-                onValueChangeFinished = {
-                    viewModel.seekSpeechToWord(sliderValue.toInt())
-                },
-                valueRange = 0f..(playback.wordCount - 1).coerceAtLeast(1).toFloat(),
-                enabled = playback.wordCount > 1
-            )
+            if (playback.wordCount > 0) {
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { sliderValue = it },
+                    onValueChangeFinished = {
+                        viewModel.seekSpeechToWord(sliderValue.toInt())
+                    },
+                    valueRange = 0f..(playback.wordCount - 1).coerceAtLeast(1).toFloat(),
+                    enabled = playback.wordCount > 1
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Word ${playback.wordIndex + 1} of ${playback.wordCount}",
-                    style = MaterialTheme.typography.labelMedium
-                )
+                if (playback.wordCount > 0) {
+                    Text(
+                        text = "Word ${playback.wordIndex + 1} of ${playback.wordCount}",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                } else {
+                    Text("Listen to page", style = MaterialTheme.typography.labelMedium)
+                }
                 IconButton(
                     onClick = onToggleSpeechPlayback,
-                    enabled = playback.isReady && playback.wordCount > 0
+                    enabled = playback.isReady && (playback.wordCount > 0 || text.isNotBlank())
                 ) {
                     Icon(
                         imageVector = if (playback.isPlaying) {
@@ -695,7 +693,6 @@ private fun SpeechLyricsSheet(
         }
     }
 }
-
 @Composable
 private fun AnnotationToolbar(
     selectedTool: String?,

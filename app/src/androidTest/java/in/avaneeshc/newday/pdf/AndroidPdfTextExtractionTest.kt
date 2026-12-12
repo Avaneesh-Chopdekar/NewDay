@@ -42,4 +42,28 @@ class AndroidPdfTextExtractionTest {
             pdfFile.delete()
         }
     }
+
+    @Test
+    fun rendersFirstPageThumbnailWithinRequestedBounds() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val pdfFile = File(context.cacheDir, "cover-thumbnail-test.pdf")
+        PDFBoxResourceLoader.init(context)
+        PDDocument().use { document ->
+            document.addPage(PDPage())
+            document.save(pdfFile)
+        }
+
+        try {
+            val bitmap = AndroidPdfEngine().renderThumbnail(
+                context = context,
+                localPath = pdfFile.absolutePath,
+                maxDimension = 240
+            )
+            assertTrue(bitmap.width in 1..240)
+            assertTrue(bitmap.height in 1..240)
+            assertTrue(maxOf(bitmap.width, bitmap.height) == 240)
+        } finally {
+            pdfFile.delete()
+        }
+    }
 }

@@ -22,6 +22,13 @@ interface PdfEngine {
         zoom: Float = 1f
     ): Bitmap
 
+    suspend fun renderThumbnail(
+        context: Context,
+        localPath: String,
+        pageNumber: Int = 1,
+        maxDimension: Int = 360
+    ): Bitmap
+
     suspend fun getPageLinks(
         context: Context,
         localPath: String,

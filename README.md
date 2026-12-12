@@ -8,7 +8,8 @@ The idea is simple: make it easier to pick up where you left off and make a litt
 
 ## Features
 
-- **PDF Library** – Import, organize, rename, and manage your PDF documents.
+- **PDF Library** – Import and organize PDFs with first-page cover previews, grid/list layouts, search, and sorting.
+- **Library Views and Sorting** – Switch between grid and list layouts, and sort by title or last opened.
 - **PDF Reader** – Read documents with smooth navigation and responsive zoom controls.
 - **Daily Reading Progression** – Build a consistent reading habit with daily page progression.
 - **Reading Modes** – Choose how you want to read and progress through each document.

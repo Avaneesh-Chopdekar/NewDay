@@ -63,12 +63,27 @@ internal fun wordIndexForMediaPosition(positionMs: Long, wordCount: Int): Int {
 internal fun splitSpeechText(text: String, maxChunkLength: Int = 3500): List<String> =
     buildSpeechChunks(text, maxChunkLength).map(SpeechChunk::text)
 
-internal fun normalizeSpeechText(text: String): String =
-    text.replace(Regex("(?<=\\p{L})-\\s+(?=\\p{Ll})"), "")
+internal fun normalizeSpeechText(text: String): String {
+    val normalizedLines = text
+        .replace(Regex("(?<=\\p{L})-\\s+(?=\\p{Ll})"), "")
         .replace(Regex("\\r\\n?"), "\n")
-        .replace(Regex("[\\t\\x0B\\f ]+"), " ")
-        .replace(Regex(" *\\n+ *"), "\n")
-        .trim()
+        .lineSequence()
+        .map { line -> line.replace(Regex("[\\t\\x0B\\f ]+"), " ").trim() }
+        .filter(String::isNotEmpty)
+        .toList()
+    if (normalizedLines.isEmpty()) return ""
+
+    val firstLine = normalizedLines.first()
+    val hasTitle = normalizedLines.size > 1 &&
+        firstLine.length <= 60 &&
+        firstLine.split(Regex("\\s+")).size <= 8 &&
+        firstLine.lastOrNull()?.let { it !in ".!?。！？:;" } == true
+    return if (hasTitle) {
+        "$firstLine\n${normalizedLines.drop(1).joinToString(" ")}"
+    } else {
+        normalizedLines.joinToString(" ")
+    }
+}
 
 private fun buildSpeechChunks(text: String, maxChunkLength: Int): List<SpeechChunk> {
     val wordMatches = Regex("\\S+").findAll(text).toList()
